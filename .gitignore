@@ -1,0 +1,6 @@
+.pio/
+.uv-cache/
+build/
+sdkconfig
+sdkconfig.old
+flash_chunks/

@@ -1,0 +1,26 @@
+idf_component_register(
+    SRCS
+        "ConnectionLoss.cpp"
+        "EthernetCom.cpp"
+        "Humidity.cpp"
+        "Initialize.cpp"
+        "Multiplexer.cpp"
+        "Neopixel.cpp"
+        "SDCard.cpp"
+        "Slaves.cpp"
+        "Uart.cpp"
+        "main.cpp"
+        "read_sensors.cpp"
+        "watchdog.cpp"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        driver
+        esp_timer
+        fatfs
+        freertos
+        ioLibrary_Driver
+        led_strip
+        log
+        sdmmc
+)
