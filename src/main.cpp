@@ -1,3 +1,5 @@
+#ifndef MIRAGE_SENSOR_TEST
+
 #include <stdio.h>
 #include <string.h>
 
@@ -258,3 +260,5 @@ void handle_command()
     // For now, just log the received command
     ESP_LOGI(TAG, "Received command: %.*s", (int)ethernet_recieve_buf_bytes_read, (const char *)ethernet_recieve_buf);
 }
+
+#endif // MIRAGE_SENSOR_TEST

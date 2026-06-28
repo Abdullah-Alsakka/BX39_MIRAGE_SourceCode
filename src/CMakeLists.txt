@@ -7,6 +7,7 @@ idf_component_register(
         "Multiplexer.cpp"
         "Neopixel.cpp"
         "SDCard.cpp"
+        "sensor_bringup.cpp"
         "Slaves.cpp"
         "Uart.cpp"
         "main.cpp"
