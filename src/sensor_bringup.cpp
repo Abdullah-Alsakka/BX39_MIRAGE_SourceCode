@@ -21,6 +21,8 @@ static constexpr int EXPECTED_SHT45 = 2;
 static constexpr int EXPECTED_TMP1075 = 2;
 static constexpr int EXPECTED_ABP2 = 1;
 static constexpr int EXPECTED_MS5803 = 2;
+static constexpr uint8_t THERMAL_MCU_ADDR = 0x10;
+static constexpr uint8_t THERMAL_STOP_ALL = 0x15;
 
 struct TestStats
 {
@@ -117,6 +119,65 @@ static esp_err_t i2c_write_read(
 static esp_err_t select_mux(uint8_t mask)
 {
     return i2c_write(MUX_ADDR, &mask, 1);
+}
+
+// The thermal MCU uses the new ESP-IDF I2C slave driver, while this
+// diagnostic deliberately uses the legacy master driver. Stop all thermal
+// outputs before asking for its 8-byte status frame, so a communication test
+// cannot leave a heater enabled.
+static uint8_t thermal_crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0;
+    for (size_t index = 0; index < len; ++index)
+    {
+        crc ^= data[index];
+        for (uint8_t bit = 0; bit < 8; ++bit)
+        {
+            crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x07)
+                               : static_cast<uint8_t>(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static bool test_thermal_mcu()
+{
+    // The thermal MCU shares mux channel 0 with the Tp1 temperature sensor.
+    // Channel 7 is the pressure-MCU branch.
+    esp_err_t err = select_mux(multiplex_Tp1_devT);
+    if (err != ESP_OK)
+    {
+        printf("THERMAL mux select failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    err = i2c_write(THERMAL_MCU_ADDR, &THERMAL_STOP_ALL, 1);
+    if (err != ESP_OK)
+    {
+        printf("THERMAL write/stop failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    // The slave sends its reply from a control task after receiving the
+    // command, rather than during the write transaction's ISR callback.
+    vTaskDelay(pdMS_TO_TICKS(25));
+
+    uint8_t frame[8] = {};
+    err = i2c_read(THERMAL_MCU_ADDR, frame, sizeof(frame));
+    if (err != ESP_OK)
+    {
+        printf("THERMAL read failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    const bool crc_ok = thermal_crc8(frame, sizeof(frame) - 1) == frame[7];
+    const int16_t target = static_cast<int16_t>(
+        (static_cast<uint16_t>(frame[3]) << 8) | frame[4]);
+
+    printf("THERMAL frame: ch=%u mode=%u power=%u target=%d status=%u global=0x%02X CRC=%s\n",
+           frame[0], frame[1], frame[2], target, frame[5], frame[6],
+           crc_ok ? "OK" : "FAIL");
+    return crc_ok;
 }
 
 static uint8_t sht4x_crc8(const uint8_t *data, size_t len)
@@ -473,6 +534,8 @@ static void run_sensor_test_pass(uint32_t pass)
         test_channel(channel, &stats);
     }
 
+    const bool thermal_ok = test_thermal_mcu();
+
     uint8_t mux_off = 0x00;
     i2c_write(MUX_ADDR, &mux_off, 1);
 
@@ -491,7 +554,8 @@ static void run_sensor_test_pass(uint32_t pass)
            EXPECTED_ABP2,
            stats.ms5803_ok,
            EXPECTED_MS5803);
-    printf("RESULT: %s\n", pass_ok ? "PASS" : "FAIL");
+    printf("THERMAL MCU: %s\n", thermal_ok ? "PASS" : "FAIL");
+    printf("RESULT: %s\n", (pass_ok && thermal_ok) ? "PASS" : "FAIL");
     printf("===============================================================\n");
 }
 

@@ -17,6 +17,7 @@ idf_component_register(
         "."
     REQUIRES
         driver
+        esp_rom
         esp_timer
         fatfs
         freertos

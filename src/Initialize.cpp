@@ -10,7 +10,61 @@
 #include "Initialize.h"
 #include "read_sensors.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include <stdio.h>
+
+static bool recover_i2c_bus()
+{
+    gpio_config_t config = {};
+    config.pin_bit_mask = (1ULL << I2C_SDA) | (1ULL << I2C_SCL);
+    config.mode = GPIO_MODE_INPUT_OUTPUT_OD;
+    config.pull_up_en = GPIO_PULLUP_ENABLE;
+    config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    config.intr_type = GPIO_INTR_DISABLE;
+
+    if (gpio_config(&config) != ESP_OK)
+    {
+        ESP_LOGE("Init", "Unable to configure I2C pins for bus recovery");
+        return false;
+    }
+
+    // Open-drain high releases each line so an external pull-up can restore
+    // the idle state. If SDA was left low by an interrupted transfer, clock
+    // it up to nine times and emit a STOP condition.
+    gpio_set_level(I2C_SDA, 1);
+    gpio_set_level(I2C_SCL, 1);
+    esp_rom_delay_us(10);
+
+    int sda = gpio_get_level(I2C_SDA);
+    int scl = gpio_get_level(I2C_SCL);
+    ESP_LOGI("Init", "I2C idle lines before recovery: SDA=%d SCL=%d", sda, scl);
+
+    if (scl && !sda)
+    {
+        for (int pulse = 0; pulse < 9 && !gpio_get_level(I2C_SDA); ++pulse)
+        {
+            gpio_set_level(I2C_SCL, 0);
+            esp_rom_delay_us(10);
+            gpio_set_level(I2C_SCL, 1);
+            esp_rom_delay_us(10);
+        }
+    }
+
+    if (gpio_get_level(I2C_SCL))
+    {
+        gpio_set_level(I2C_SDA, 0);
+        esp_rom_delay_us(10);
+        gpio_set_level(I2C_SCL, 1);
+        esp_rom_delay_us(10);
+        gpio_set_level(I2C_SDA, 1);
+        esp_rom_delay_us(10);
+    }
+
+    sda = gpio_get_level(I2C_SDA);
+    scl = gpio_get_level(I2C_SCL);
+    ESP_LOGI("Init", "I2C idle lines after recovery: SDA=%d SCL=%d", sda, scl);
+    return sda && scl;
+}
 
 // Initialize pins
 void init_gpio_pins()
@@ -82,6 +136,8 @@ void init_spi()
 // initialize I2c
 void init_i2c()
 {
+    recover_i2c_bus();
+
     i2c_config_t conf = {};
     conf.mode = I2C_MODE_MASTER;
     conf.sda_io_num = I2C_SDA;
@@ -90,8 +146,18 @@ void init_i2c()
     conf.scl_pullup_en = GPIO_PULLUP_ENABLE;
     conf.master.clk_speed = I2C_FREQ_HZ;
 
-    i2c_param_config(I2C_master, &conf);
-    i2c_driver_install(I2C_master, conf.mode, 0, 0, 0);
+    esp_err_t err = i2c_param_config(I2C_master, &conf);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE("Init", "i2c_param_config failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    err = i2c_driver_install(I2C_master, conf.mode, 0, 0, 0);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE("Init", "i2c_driver_install failed: %s", esp_err_to_name(err));
+    }
 }
 
 // Uart initialize
